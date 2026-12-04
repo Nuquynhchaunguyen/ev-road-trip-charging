@@ -94,7 +94,6 @@ class SpeedTests(unittest.TestCase):
 
     def test_amenities_cache_uses_station_coordinates(self):
         import app
-        app.fetch_amenities.clear()
         with tempfile.TemporaryDirectory() as temp:
             cache = LocalCache(Path(temp) / 'routes.sqlite3')
             class Reply:
@@ -105,12 +104,10 @@ class SpeedTests(unittest.TestCase):
             with patch.object(app,'DISK_CACHE',cache), \
                  patch.object(app.requests,'get',return_value=Reply()) as get:
                 self.assertEqual(len(app.fetch_amenities(36.,-120.)[0]),2)
-                app.fetch_amenities.clear()
                 result = app.fetch_amenities(36.,-120.)
                 self.assertEqual(len(result[0]),2)
                 self.assertIn('Cached',result[1])
                 self.assertEqual(get.call_count,1)
-        app.fetch_amenities.clear()
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

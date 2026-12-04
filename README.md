@@ -13,7 +13,7 @@ A Python and Streamlit app for planning fast-charging stops on California road t
 
 `california_fast_chargers.csv` is a California fast-charger subset of [Global EV Charging Station Network (2010–2026)](https://www.kaggle.com/datasets/sohails07/global-ev-charging-station-network-2010-2026) by sohails07. The dataset credits [Open Charge Map](https://openchargemap.org/) as its source. Open Charge Map describes its contributor data license as [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Station information is a historical snapshot and should be checked before travel.
 
-Place search uses OpenStreetMap Nominatim, road distances use the public OSRM service, and nearby amenity searches use OpenStreetMap Overpass. These public services may be slow or unavailable. Successful lookups are cached locally to reduce repeat requests.
+Place search uses OpenStreetMap Nominatim, road distances use the public OSRM service, and nearby amenity searches use OpenStreetMap Overpass. These public services may be slow or unavailable. Successful lookups are cached locally to reduce repeat requests. Amenity responses remain fresh for 24 hours. If a refresh fails, the app can use a saved response less than 90 days old and displays its original retrieval date. Failed refreshes do not renew the age of saved data. Live charger availability and current business operating status remain unverified.
 
 ## Run locally
 
@@ -30,6 +30,7 @@ For Streamlit Community Cloud, deploy `app.py` from this repository. App visibil
 python -m unittest discover -s tests -p 'test_reserve_update.py' -v
 python tests/test_reserve_ui.py
 python -m unittest discover -s tests -p 'test_speed_cache.py' -v
+python -m unittest discover -s tests -p 'test_amenity_recovery.py' -v
 ```
 
 The app assumes an 80% charging target and average effective charging power equal to 65% of the station's rated power. It does not verify live charger availability, current prices, traffic, or vehicle-specific energy use.

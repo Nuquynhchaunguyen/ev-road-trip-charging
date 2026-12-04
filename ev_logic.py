@@ -391,7 +391,7 @@ def calculate_recommendations(chargers, battery_percent, full_range_miles,
             diagnostic["amenity_lookup_failures"] += 1
         if not items:
             items = fallback_amenities(row.AddressTitle)
-            reason = source if source.startswith("Amenity lookup unavailable:") else "Live lookup returned no amenities"
+            reason = source
             source = ("Fallback from station location" if items else "No amenity data available") + f" ({reason})"
         amenities.append(items)
         sources.append(str(source))

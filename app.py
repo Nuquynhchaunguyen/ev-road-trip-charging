@@ -183,16 +183,48 @@ def fetch_routes_many(start, ends):
     return values
 
 
-@st.cache_data(ttl=900, max_entries=128, show_spinner=False)
+def _valid_amenity_response(value):
+    """Accept the original coordinate-cache format, including a valid empty list."""
+    return (
+        isinstance(value, (list, tuple)) and len(value) == 2
+        and isinstance(value[0], list) and isinstance(value[1], str)
+        and all(isinstance(item, dict)
+                and isinstance(item.get("Name"), str) and item["Name"].strip()
+                and isinstance(item.get("Type"), str) and item["Type"].strip()
+                for item in value[0])
+    )
+
+
 def fetch_amenities(lat, lon):
-    """The notebook's 500 m query; preserve Type for its quality formula."""
+    """Refresh the 500 m query, retaining dated saved data during an outage.
+
+    Disk TTLs own the retry timing. Caching failure tuples in Streamlit used to
+    extend a two-minute cooldown to fifteen minutes, so this lookup is not
+    wrapped by st.cache_data.
+    """
+    lat, lon = float(lat), float(lon)
+    if not (math.isfinite(lat) and math.isfinite(lon)
+            and -90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("Amenity coordinates must be finite latitude/longitude.")
     key = [lat, lon]
-    cached = DISK_CACHE.get("amenities-500m-v1", key, 86400)
-    if cached is not None:
+    record = DISK_CACHE.get_record("amenities-500m-v1", key, 90 * 86400)
+    if record is not None and not _valid_amenity_response(record["value"]):
+        record = None
+    cached = None if record is None else record["value"]
+    if record is not None and time.time() - record["saved_at"] < 86400:
         return cached[0], "Cached OpenStreetMap (last 24 hours)"
+
+    def unavailable_result(reason):
+        if cached is not None and cached[0]:
+            saved_date = time.strftime("%Y-%m-%d", time.gmtime(record["saved_at"]))
+            return cached[0], (
+                f"Cached OpenStreetMap (saved {saved_date} UTC; live refresh unavailable)"
+            )
+        return [], reason
+
     unavailable = DISK_CACHE.get("amenities-error-v1", key, 120)
     if unavailable is not None:
-        return [], unavailable
+        return unavailable_result(str(unavailable))
     query = f'''[out:json][timeout:5];(
       nwr(around:500,{lat},{lon})["amenity"~"toilets|restaurant|cafe|fast_food"];
       nwr(around:500,{lat},{lon})["shop"~"supermarket|convenience|department_store|mall"];
@@ -205,10 +237,14 @@ def fetch_amenities(lat, lon):
         )
         response.raise_for_status()
         payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("elements"), list):
+            raise ValueError("Overpass returned an invalid amenity response.")
         if payload.get("remark"):
             raise ValueError(str(payload["remark"]))
         amenities, seen = [], set()
         for element in payload["elements"]:
+            if not isinstance(element, dict) or not isinstance(element.get("tags", {}), dict):
+                raise ValueError("Overpass returned an invalid amenity record.")
             tags = element.get("tags", {})
             kind = tags.get("amenity") or tags.get("shop") or "unknown"
             name = tags.get("name")
@@ -216,17 +252,20 @@ def fetch_amenities(lat, lon):
                 name = "Public Restroom"
             if not name:
                 continue
+            if not isinstance(name, str) or not isinstance(kind, str):
+                raise ValueError("Overpass returned invalid amenity tags.")
             amenity_key = (name.lower(), kind)
             if amenity_key not in seen:
                 seen.add(amenity_key)
                 amenities.append({"Name": name, "Type": kind})
         source = "Live OpenStreetMap" if amenities else "No amenities returned"
         DISK_CACHE.put("amenities-500m-v1", key, [amenities, source])
+        DISK_CACHE.delete("amenities-error-v1", key)
         return amenities, source
     except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
         source = f"Amenity lookup unavailable: {exc}"
         DISK_CACHE.put("amenities-error-v1", key, source)
-        return [], source
+        return unavailable_result(source)
 
 
 def formatted(value, digits=1, suffix=""):
@@ -240,6 +279,11 @@ def reach_label(value):
 def popup_html(row, rank, destination_name):
     # Treat names from the dataset and API as text, never as executable HTML.
     label = lambda value: escape(str(value))
+    amenity_source = str(row.get("AmenitySource", ""))
+    saved_amenity_note = (
+        f"<br><small>{label(amenity_source)}</small>"
+        if "live refresh unavailable" in amenity_source else ""
+    )
     direct = row['CanReachDestination']
     destination_battery = (
         f"<b>Battery at Destination:</b> {formatted(row['EstimatedBatteryAtDestinationPct'], 1, '%')}<br>"
@@ -262,7 +306,7 @@ def popup_html(row, rank, destination_name):
     <b>Distance to {label(destination_name)}:</b> {formatted(row['DistanceToDestinationMiles'], 1, ' miles')}<br>
     {destination_battery}
     <b>Next Step:</b> {label(row['NextLegStatus'])}<br><br>
-    <b>Nearby Amenities:</b> {label(row['PopupAmenities'])}<br><br>
+    <b>Nearby Amenities:</b> {label(row['PopupAmenities'])}{saved_amenity_note}<br><br>
     <b>Recommendation Score:</b> {formatted(row['RecommendationScore'])}
     </div>"""
 
